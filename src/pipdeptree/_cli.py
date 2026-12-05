@@ -33,6 +33,7 @@ class Options(Namespace):
     encoding: str
     license: bool
     audit_root: list[str] | None
+    remove_plan: list[str] | None
 
 
 class _Formatter(ArgumentDefaultsHelpFormatter):
@@ -80,6 +81,17 @@ def build_parser() -> ArgumentParser:
         ),
         action="append",
         metavar="ROOT",
+    )
+    select.add_argument(
+        "--remove-plan",
+        dest="remove_plan",
+        action="append",
+        metavar="LABEL=NAME[,NAME...]",
+        help=(
+            "simulate removing the original first-ranked copy of each listed package (can be used multiple times "
+            "for multiple labeled plans); prints JSON with the newly broken dependencies and shared RECORD files; "
+            "requires --path and --json and may only be combined with those three options"
+        ),
     )
     select.add_argument(
         "-p",

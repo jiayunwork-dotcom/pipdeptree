@@ -19,6 +19,7 @@ from pipdeptree._detect_env import detect_active_interpreter
 from pipdeptree._discovery import InterpreterQueryError, get_installed_distributions
 from pipdeptree._models import PackageDAG
 from pipdeptree._models.dag import IncludeExcludeOverlapError, IncludePatternNotFoundError
+from pipdeptree._remove_plan import run_remove_plan
 from pipdeptree._render import render
 from pipdeptree._validate import validate
 from pipdeptree._warning import WarningPrinter, WarningType, get_warning_printer
@@ -32,6 +33,9 @@ if TYPE_CHECKING:
 def main(args: Sequence[str] | None = None) -> int | None:
     """CLI - The main function called as entry point."""
     options = get_options(args)
+
+    if options.remove_plan:
+        return run_remove_plan(options)
 
     if options.audit_root:
         return _run_audit(options)

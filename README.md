@@ -235,6 +235,50 @@ specifications, roots or extras that cannot be resolved in the supplied paths, a
 `--json`, `--path` and `--warn` make the command exit `2` with empty stdout. Auditing a root on its own or alongside
 other roots always produces the same entry and warning set for that root.
 
+### Simulating removal plans
+
+Before actually uninstalling packages, the `--remove-plan` mode shows which remaining dependencies would break and
+which files would be shared with packages that stay. Each repeated option is a labeled plan
+`LABEL=NAME[,NAME...]`; it requires `--path` (repeatable) and `--json`, and may only be combined with those three
+options:
+
+```bash
+$ pipdeptree --remove-plan 'db-upgrade=shared-lib,web-framework' \
+    --path ./site-packages --path ./extra-packages --json
+$ pipdeptree --remove-plan 'first=app' --remove-plan 'second=other' --path ./site-packages --json
+```
+
+A label must be non-empty and unique across plans. A package name must match `[A-Za-z0-9][A-Za-z0-9._-]*`; it is
+then lowercased and every run of consecutive `-`, `_` and `.` characters is folded into a single `-`. Illegal names,
+duplicate normalized names inside one plan, duplicate labels, a named target that is not installed, or any option
+mismatch make the command exit `2` with empty stdout.
+
+Only `.dist-info` directories directly inside each supplied directory are considered. The `--path` values must be
+existing absolute directories; `.` and `..` are collapsed and the same directory reached through different spellings
+counts only on its first occurrence. Distributions with the same canonical name are ordered by `--path` order and,
+within a directory, by raw directory entry order. Each plan removes the original first-ranked distribution of every
+listed name simultaneously from the original list; the first remaining same-name distribution fills its place. Two
+distributions with the same name in one directory, or a missing, unreadable or invalid `METADATA`/`RECORD`, also
+exit `2` with empty stdout. `RECORD` is read as three-column CSV where only the non-empty first column (the path)
+matters; paths are resolved against the parent of the `.dist-info` directory with `.`/`..` collapsed, without
+following symlinks or reading the listed files. Packages are never imported, the environment is not modified, and
+each metadata file is read at most once; the discovered list and the file index are shared by all plans.
+
+The stdout document is a JSON object keyed by label. For every plan each value has:
+
+- `broken`: an array of `[distribution path, original dependency string]` pairs. Only no-URL `Requires-Dist` edges of
+  the post-uninstall first-ranked distributions are reconsidered, and only when the first-ranked distribution at
+  either the requirer end or the dependency target end changed. Markers are evaluated against the current interpreter
+  environment with `extra` empty. A target with no post-uninstall first distribution, or whose first version does not
+  satisfy the specifier, is unsatisfied. If the requirer was already the original first distribution and that edge was
+  already unsatisfied against the original first target, the finding is suppressed.
+- `shared`: an object mapping absolute conflict file paths to the absolute `.dist-info` paths of every remaining
+  distribution registered to the same `RECORD` path; later-ranked distributions are included as owners.
+
+Every path in the output is absolute (the `.dist-info` path identifies a distribution), results are deduplicated and
+the order of entries is unspecified. If any plan has a `broken` or `shared` finding the command exits `1`, otherwise
+`0`. When `--remove-plan` is not passed, pipdeptree behaves exactly as before.
+
 ## Visualizing the dependency graph
 
 The dependency graph can also be visualized using [GraphViz](http://www.graphviz.org/):
@@ -257,7 +301,7 @@ In earlier versions, `--json`, `--json-tree` and `--graph-output` options overri
 
 ```bash
 % pipdeptree --help
-usage: pipdeptree [-h] [-v] [-w [{silence,suppress,fail}]] [--python PYTHON] [--path PATH] [--audit-root ROOT] [-p P] [-e P] [-l | -u] [-f] [--encoding E] [-a] [-d D] [-r] [--license] [-j | --json-tree | --mermaid | --graph-output FMT]
+usage: pipdeptree [-h] [-v] [-w [{silence,suppress,fail}]] [--python PYTHON] [--path PATH] [--audit-root ROOT] [--remove-plan LABEL=NAME[,NAME...]] [-p P] [-e P] [-l | -u] [-f] [--encoding E] [-a] [-d D] [-r] [--license] [-j | --json-tree | --mermaid | --graph-output FMT]
 
 Dependency tree of the installed python packages
 
@@ -274,6 +318,9 @@ select:
   --python PYTHON     Python interpreter to inspect. With "auto", it attempts to detect your virtual environment and fails if it can't. (default: /usr/local/bin/python)
   --path PATH         Passes a path used to restrict where packages should be looked for (can be used multiple times) (default: None)
   --audit-root ROOT   audit the dependencies implied by a distribution root and its extras, given as 'name' or 'name[extra,extra]' (can be used multiple times); requires --json and at least one --path and may only be combined with --warn (default: None)
+  --remove-plan LABEL=NAME[,NAME...]
+                      simulate removing the original first-ranked copy of each listed package (can be used multiple times for multiple labeled plans); prints JSON with the newly broken dependencies and shared RECORD files; requires --path
+                      and --json and may only be combined with those three options (default: None)
   -p P, --packages P  comma separated list of packages to show - wildcards are supported, like 'somepackage.*' (default: None)
   -e P, --exclude P   comma separated list of packages to not show - wildcards are supported, like 'somepackage.*'. (cannot combine with -p or -a) (default: None)
   -l, --local-only    if in a virtualenv that has global access do not show globally installed packages (default: False)
