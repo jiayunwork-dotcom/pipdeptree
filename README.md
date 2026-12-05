@@ -201,6 +201,40 @@ itself. To obtain nested json, use `--json-tree`
 $ pipdeptree --json-tree
 ```
 
+### Auditing dependency roots
+
+When the same environment hosts several deployment configurations, you may want to audit the dependencies that a
+specific distribution and a chosen set of its extras would pull in, without importing the audited packages. The
+`--audit-root` option does exactly that. It requires `--json` and at least one `--path`, and may only be combined with
+`--warn`:
+
+```bash
+$ pipdeptree --path ./site-packages --json --audit-root 'app[tls]' --audit-root app
+```
+
+A root is a distribution name, optionally followed by square brackets containing one or more comma separated extras.
+Names and extras are normalized the same way PEP 503 normalizes names: they are lowercased and runs of `-`, `_` and
+`.` are folded into a single `-`; extras are additionally deduplicated and sorted. So `App..TLS__x[CERT, cert, tls]`
+becomes the report key `app-tls-x[cert,tls]`.
+
+Only metadata found inside the supplied `--path` directories is used (the packages themselves are never imported).
+When several directories provide metadata for the same name, the first directory wins, even if the versions differ, and
+the chosen distribution is still expanded. Every `METADATA` file is opened at most once per command.
+
+For each root, only the dependencies reachable from that root and its requested extras are listed, using the same flat
+JSON list format as `--json`. Dependencies without a marker are effective whenever the parent is reachable; marker
+expressions are evaluated against the running environment with `extra` set to the empty string or to any extra that an
+effective incoming edge requested for that parent (including edges reached through another path). A cycle cannot
+activate an extra that has no real source.
+
+Missing packages are kept in the output with an `"installed_version"` of `"?"`. An effective edge that is missing or
+whose installed version does not satisfy the requirement is reported on stderr together with the root, the parent and
+the dependency. With `--warn suppress` (the default) these warnings do not change the exit code, while `--warn fail`
+makes the command exit `1`; `--warn silence` hides them. The full JSON report is always written. Malformed root
+specifications, roots or extras that cannot be resolved in the supplied paths, and option combinations other than
+`--json`, `--path` and `--warn` make the command exit `2` with empty stdout. Auditing a root on its own or alongside
+other roots always produces the same entry and warning set for that root.
+
 ## Visualizing the dependency graph
 
 The dependency graph can also be visualized using [GraphViz](http://www.graphviz.org/):
@@ -223,7 +257,7 @@ In earlier versions, `--json`, `--json-tree` and `--graph-output` options overri
 
 ```bash
 % pipdeptree --help
-usage: pipdeptree [-h] [-v] [-w [{silence,suppress,fail}]] [--python PYTHON] [--path PATH] [-p P] [-e P] [-l | -u] [-f] [--encoding E] [-a] [-d D] [-r] [--license] [-j | --json-tree | --mermaid | --graph-output FMT]
+usage: pipdeptree [-h] [-v] [-w [{silence,suppress,fail}]] [--python PYTHON] [--path PATH] [--audit-root ROOT] [-p P] [-e P] [-l | -u] [-f] [--encoding E] [-a] [-d D] [-r] [--license] [-j | --json-tree | --mermaid | --graph-output FMT]
 
 Dependency tree of the installed python packages
 
@@ -239,6 +273,7 @@ select:
 
   --python PYTHON     Python interpreter to inspect. With "auto", it attempts to detect your virtual environment and fails if it can't. (default: /usr/local/bin/python)
   --path PATH         Passes a path used to restrict where packages should be looked for (can be used multiple times) (default: None)
+  --audit-root ROOT   audit the dependencies implied by a distribution root and its extras, given as 'name' or 'name[extra,extra]' (can be used multiple times); requires --json and at least one --path and may only be combined with --warn (default: None)
   -p P, --packages P  comma separated list of packages to show - wildcards are supported, like 'somepackage.*' (default: None)
   -e P, --exclude P   comma separated list of packages to not show - wildcards are supported, like 'somepackage.*'. (cannot combine with -p or -a) (default: None)
   -l, --local-only    if in a virtualenv that has global access do not show globally installed packages (default: False)

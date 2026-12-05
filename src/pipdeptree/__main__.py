@@ -5,6 +5,15 @@ from __future__ import annotations
 import sys
 from typing import TYPE_CHECKING
 
+from pipdeptree._audit import (
+    AuditConfigurationError,
+    AuditRootError,
+    AuditRootNotFoundError,
+    discover_audit_dists,
+    normalize_audit_roots,
+    run_audit,
+    validate_audit_options,
+)
 from pipdeptree._cli import get_options
 from pipdeptree._detect_env import detect_active_interpreter
 from pipdeptree._discovery import InterpreterQueryError, get_installed_distributions
@@ -17,10 +26,15 @@ from pipdeptree._warning import WarningPrinter, WarningType, get_warning_printer
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from pipdeptree._cli import Options
+
 
 def main(args: Sequence[str] | None = None) -> int | None:
     """CLI - The main function called as entry point."""
     options = get_options(args)
+
+    if options.audit_root:
+        return _run_audit(options)
 
     # Warnings are only enabled when using text output.
     is_text_output = not any([options.json, options.json_tree, options.output_format])
@@ -74,6 +88,28 @@ def main(args: Sequence[str] | None = None) -> int | None:
 
 def _determine_return_code(warning_printer: WarningPrinter) -> int:
     return 1 if warning_printer.has_warned_with_failure() else 0
+
+
+def _run_audit(options: Options) -> int:
+    """Run an audit, returning the process exit code (2 for usage or resolution errors, nothing on stdout)."""
+    try:
+        validate_audit_options(options)
+        roots = normalize_audit_roots(options.audit_root or [])
+    except (AuditConfigurationError, AuditRootError) as e:
+        print(str(e), file=sys.stderr)  # noqa: T201
+        return 2
+
+    dists = discover_audit_dists(options.path or [])
+
+    # argparse keeps the default as its string value because the EnumAction is only invoked when --warn is passed.
+    warn = options.warn if isinstance(options.warn, WarningType) else WarningType[str(options.warn).upper()]
+    try:
+        report, exit_code = run_audit(roots, dists, warn)
+    except AuditRootNotFoundError as e:
+        print(str(e), file=sys.stderr)  # noqa: T201
+        return 2
+    print(report)  # noqa: T201
+    return exit_code
 
 
 if __name__ == "__main__":

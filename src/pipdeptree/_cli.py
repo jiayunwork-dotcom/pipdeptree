@@ -32,6 +32,7 @@ class Options(Namespace):
     depth: float
     encoding: str
     license: bool
+    audit_root: list[str] | None
 
 
 class _Formatter(ArgumentDefaultsHelpFormatter):
@@ -69,6 +70,16 @@ def build_parser() -> ArgumentParser:
         "--path",
         help="Passes a path used to restrict where packages should be looked for (can be used multiple times)",
         action="append",
+    )
+    select.add_argument(
+        "--audit-root",
+        help=(
+            "audit the dependencies implied by a distribution root and its extras, given as 'name' or "
+            "'name[extra,extra]' (can be used multiple times); requires --json and at least one --path and may "
+            "only be combined with --warn"
+        ),
+        action="append",
+        metavar="ROOT",
     )
     select.add_argument(
         "-p",
