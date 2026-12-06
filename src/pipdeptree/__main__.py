@@ -36,11 +36,15 @@ def main(args: Sequence[str] | None = None) -> int | None:
     if options.audit_root:
         return _run_audit(options)
 
+    # Start every invocation with a clean warning state so repeated calls in one process (e.g.
+    # tests invoking main([...]) back to back) cannot inherit a failure exit code from a prior run.
+    warning_printer = get_warning_printer()
+    warning_printer.reset()
+
     # Warnings are only enabled when using text output.
     is_text_output = not any([options.json, options.json_tree, options.output_format])
     if not is_text_output:
         options.warn = WarningType.SILENCE
-    warning_printer = get_warning_printer()
     warning_printer.warning_type = options.warn
 
     if options.python == "auto":
@@ -59,7 +63,10 @@ def main(args: Sequence[str] | None = None) -> int | None:
         print(f"Failed to query custom interpreter: {e}", file=sys.stderr)  # noqa: T201
         return 1
 
-    tree = PackageDAG.from_pkgs(pkgs)
+    # A non-empty --path selects a deployment-scoped view: only metadata from the supplied
+    # directories is authoritative (symlinks are pinned during discovery). Without --path the
+    # historical environment-wide behavior is preserved.
+    tree = PackageDAG.from_pkgs(pkgs, scoped=bool(options.path))
 
     validate(tree)
 

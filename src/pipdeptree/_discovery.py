@@ -20,6 +20,21 @@ class InterpreterQueryError(Exception):
     """A problem occurred while trying to query a custom interpreter."""
 
 
+def pin_supplied_paths(supplied_paths: Iterable[str]) -> list[str]:
+    """
+    Resolve every supplied path once, pinning symlinks to the directory they point at.
+
+    A deployment may atomically swap a symlink while pipdeptree is reading metadata. Resolving the
+    link up front means the whole command scans and reads a single target directory that the
+    deployer keeps around for the lifetime of the command. The returned paths are therefore exactly
+    the directories a standalone ``--path <resolved-target>`` invocation would use.
+
+    :param supplied_paths: the raw ``--path`` values in command-line order
+    :returns: absolute, symlink-resolved paths in the same order
+    """
+    return [str(Path(raw_path).resolve()) for raw_path in supplied_paths]
+
+
 def get_installed_distributions(
     interpreter: str = sys.executable or "",
     supplied_paths: list[str] | None = None,
@@ -29,10 +44,16 @@ def get_installed_distributions(
     """
     Return the distributions installed in the interpreter's environment.
 
+    When ``supplied_paths`` is given, only those directories are searched; each path is symlink
+    resolved once so a concurrent atomic link swap cannot mix metadata from two targets.
+
     :raises InterpreterQueryError: If a failure occurred while querying the interpreter.
     """
     # sys.path is used by importlib.metadata.PathDistribution and pip by default.
-    computed_paths = supplied_paths or sys.path
+    if supplied_paths:
+        computed_paths = pin_supplied_paths(supplied_paths)
+    else:
+        computed_paths = list(sys.path)
 
     # See https://docs.python.org/3/library/venv.html#how-venvs-work for more details.
     in_venv = sys.prefix != sys.base_prefix
@@ -151,4 +172,5 @@ def render_duplicated_dist_metadata_text(
 
 __all__ = [
     "get_installed_distributions",
+    "pin_supplied_paths",
 ]

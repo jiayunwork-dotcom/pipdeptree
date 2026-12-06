@@ -58,9 +58,9 @@ class PackageDAG(Mapping[DistPackage, list[ReqPackage]]):
     """
 
     @classmethod
-    def from_pkgs(cls, pkgs: list[Distribution]) -> PackageDAG:
+    def from_pkgs(cls, pkgs: list[Distribution], *, scoped: bool = False) -> PackageDAG:
         warning_printer = get_warning_printer()
-        dist_pkgs = [DistPackage(p) for p in pkgs]
+        dist_pkgs = [DistPackage(p, scoped=scoped) for p in pkgs]
         idx = {p.key: p for p in dist_pkgs}
         m: dict[DistPackage, list[ReqPackage]] = {}
         dist_name_to_invalid_reqs_dict: dict[str, list[str]] = {}
@@ -82,7 +82,7 @@ class PackageDAG(Mapping[DistPackage, list[ReqPackage]]):
                 # same as the name in PyPI. We should try to retain the original package names for requirements.
                 # See https://github.com/tox-dev/pipdeptree/issues/242
                 req.name = d.project_name if d is not None else req.name
-                pkg = ReqPackage(req, d)
+                pkg = ReqPackage(req, d, scoped=scoped)
                 reqs.append(pkg)
             m[p] = reqs
 

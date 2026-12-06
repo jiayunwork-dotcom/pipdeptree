@@ -68,7 +68,11 @@ def build_parser() -> ArgumentParser:
     )
     select.add_argument(
         "--path",
-        help="Passes a path used to restrict where packages should be looked for (can be used multiple times)",
+        help=(
+            "directory containing the distribution metadata to inspect (can be used multiple times; "
+            "only distributions in these directories are reported, first directory wins for duplicate "
+            "normalized names; a symlink is resolved once and pinned for the run)"
+        ),
         action="append",
     )
     select.add_argument(

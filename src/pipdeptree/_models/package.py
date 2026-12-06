@@ -9,10 +9,11 @@ from typing import TYPE_CHECKING
 from packaging.requirements import InvalidRequirement, Requirement
 from packaging.utils import canonicalize_name
 
-from pipdeptree._freeze import dist_to_frozen_repr
+from pipdeptree._freeze import dist_to_frozen_repr, dist_to_selected_frozen_repr
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+    from email.message import Message
     from importlib.metadata import Distribution
 
 
@@ -24,36 +25,60 @@ class InvalidRequirementError(ValueError):
     """
 
 
+def render_license_metadata(dist_metadata: Message) -> str:
+    """
+    Render the license string from distribution metadata.
+
+    ``License-Expression`` takes precedence over license ``Classifier`` entries; the formatting is
+    unchanged from the historical text output (parenthesized, comma joined classifiers).
+    """
+    if license_str := dist_metadata.get("License-Expression"):
+        return f"({license_str})"
+
+    license_strs: list[str] = []
+    classifiers = dist_metadata.get_all("Classifier", [])
+    for classifier in classifiers:
+        line = str(classifier)
+        if line.startswith("License"):
+            license_str = line.rsplit(":: ", 1)[-1]
+            license_strs.append(license_str)
+
+    if len(license_strs) == 0:
+        return Package.UNKNOWN_LICENSE_STR
+
+    return f"({', '.join(license_strs)})"
+
+
 class Package(ABC):
     """Abstract class for wrappers around objects that pip returns."""
 
     UNKNOWN_LICENSE_STR = "(Unknown license)"
 
-    def __init__(self, project_name: str) -> None:
+    def __init__(self, project_name: str, *, scoped: bool = False) -> None:
         self.project_name = project_name
         self.key = canonicalize_name(project_name)
+        # True for trees built exclusively from the directories supplied via --path. In that mode
+        # version, license and freeze data must come from the selected distributions only, never
+        # from the environment that runs pipdeptree.
+        self.scoped = scoped
 
     def licenses(self) -> str:
+        if self.scoped:
+            dist_metadata = self._scoped_metadata()
+            if dist_metadata is None:
+                return self.UNKNOWN_LICENSE_STR
+            return render_license_metadata(dist_metadata)
+
         try:
             dist_metadata = metadata(self.key)
         except PackageNotFoundError:
             return self.UNKNOWN_LICENSE_STR
 
-        if license_str := dist_metadata.get("License-Expression"):
-            return f"({license_str})"
+        return render_license_metadata(dist_metadata)
 
-        license_strs: list[str] = []
-        classifiers = dist_metadata.get_all("Classifier", [])
-        for classifier in classifiers:
-            line = str(classifier)
-            if line.startswith("License"):
-                license_str = line.rsplit(":: ", 1)[-1]
-                license_strs.append(license_str)
-
-        if len(license_strs) == 0:
-            return self.UNKNOWN_LICENSE_STR
-
-        return f"({', '.join(license_strs)})"
+    def _scoped_metadata(self) -> Message | None:
+        """Return the metadata message of the selected distribution backing this package."""
+        return None
 
     @abstractmethod
     def render_as_root(self, *, frozen: bool) -> str:
@@ -97,10 +122,13 @@ class DistPackage(Package):
 
     """
 
-    def __init__(self, obj: Distribution, req: ReqPackage | None = None) -> None:
-        super().__init__(obj.metadata["Name"])
+    def __init__(self, obj: Distribution, req: ReqPackage | None = None, *, scoped: bool = False) -> None:
+        super().__init__(obj.metadata["Name"], scoped=scoped)
         self._obj = obj
         self.req = req
+
+    def _scoped_metadata(self) -> Message:
+        return self._obj.metadata
 
     def requires(self) -> Iterator[Requirement]:
         """
@@ -129,7 +157,11 @@ class DistPackage(Package):
         return self._obj
 
     def render_as_root(self, *, frozen: bool) -> str:
-        return self.as_frozen_repr(self._obj) if frozen else f"{self.project_name}=={self.version}"
+        if frozen:
+            if self.scoped:
+                return dist_to_selected_frozen_repr(self._obj)
+            return self.as_frozen_repr(self._obj)
+        return f"{self.project_name}=={self.version}"
 
     def render_as_branch(self, *, frozen: bool) -> str:
         assert self.req is not None
@@ -144,7 +176,7 @@ class DistPackage(Package):
     def as_requirement(self) -> ReqPackage:
         """Return a ReqPackage representation of this DistPackage."""
         spec = f"{self.project_name}=={self.version}"
-        return ReqPackage(Requirement(spec), dist=self)
+        return ReqPackage(Requirement(spec), dist=self, scoped=self.scoped)
 
     def as_parent_of(self, req: ReqPackage | None) -> DistPackage:
         """
@@ -160,7 +192,7 @@ class DistPackage(Package):
         """
         if req is None and self.req is None:
             return self
-        return self.__class__(self._obj, req)
+        return self.__class__(self._obj, req, scoped=self.scoped)
 
     def as_dict(self) -> dict[str, str]:
         return {"key": self.key, "package_name": self.project_name, "installed_version": self.version}
@@ -177,14 +209,25 @@ class ReqPackage(Package):
 
     UNKNOWN_VERSION = "?"
 
-    def __init__(self, obj: Requirement, dist: DistPackage | None = None) -> None:
-        super().__init__(obj.name)
+    def __init__(self, obj: Requirement, dist: DistPackage | None = None, *, scoped: bool = False) -> None:
+        super().__init__(obj.name, scoped=scoped)
         self._obj = obj
         self.dist = dist
+
+    def _scoped_metadata(self) -> Message | None:
+        if self.dist is None:
+            return None
+        return self.dist.unwrap().metadata
 
     def render_as_root(self, *, frozen: bool) -> str:
         if not frozen:
             return f"{self.project_name}=={self.installed_version}"
+        if self.scoped:
+            if self.dist:
+                return dist_to_selected_frozen_repr(self.dist.unwrap())
+            # A requirement with no selected distribution is a missing package: freeze prints the
+            # dependency name only, never a guessed source from the running environment.
+            return self.project_name
         if self.dist:
             return self.as_frozen_repr(self.dist.unwrap())
         return self.project_name
@@ -205,6 +248,13 @@ class ReqPackage(Package):
 
     @property
     def installed_version(self) -> str:
+        if self.scoped:
+            # In a --path-scoped tree the only authoritative version is the selected distribution;
+            # a requirement without one is missing and must report "?" without touching global
+            # metadata or importing the package from the environment running pipdeptree.
+            if self.dist is not None:
+                return self.dist.version
+            return self.UNKNOWN_VERSION
         if not self.dist:
             try:
                 return version(self.key)

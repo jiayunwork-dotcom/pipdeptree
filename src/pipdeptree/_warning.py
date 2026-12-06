@@ -22,6 +22,14 @@ class WarningPrinter:
     def warning_type(self, new_warning_type: WarningType) -> None:
         self._warning_type = new_warning_type
 
+    def reset(self) -> None:
+        """Clear accumulated warning state.
+
+        ``main`` invokes this at the start of every run so that calling ``main`` repeatedly in the
+        same process (e.g. in tests) makes each report and exit code depend only on that invocation.
+        """
+        self._has_warned = False
+
     def should_warn(self) -> bool:
         return self._warning_type != WarningType.SILENCE
 

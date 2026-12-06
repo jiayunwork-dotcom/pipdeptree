@@ -201,6 +201,46 @@ itself. To obtain nested json, use `--json-tree`
 $ pipdeptree --json-tree
 ```
 
+### Inspecting a deployment directory with `--path`
+
+When checking a deployment that is not the environment running pipdeptree (for example a release
+directory behind an atomic `current` symlink), pass the deployment's package directory with
+`--path`. The report is built only from distribution metadata found in the supplied directories;
+the running interpreter's own packages are never mixed in, and the inspected packages are never
+imported or added to `sys.path`.
+
+```bash
+$ pipdeptree --path /srv/app/current
+$ pipdeptree --path /srv/releases/2026-12-06/site-packages --json
+$ pipdeptree --path /srv/app/current --reverse --license
+$ pipdeptree --path /srv/app/current --freeze -a
+```
+
+- Directories are searched in command-line order. When several directories contain metadata for the
+  same PEP 503-normalized name, the distribution from the first supplied directory is used.
+- A single `--path` may be a symlink to the deployment directory. The link target is resolved
+  once when the command starts and pinned for the whole run, so an atomic symlink swap while metadata
+  is being read cannot mix two releases; the report is identical to running against the resolved
+  target directory alone, and the exit code reflects that target. The next invocation resolves the
+  link again and therefore sees the new target.
+- Dependency edges from `METADATA` (`Requires-Dist`) are always retained. A requirement without a
+  selected distribution is a missing package: text and `--json` show `?` as the installed version,
+  a `--reverse` root that is missing is rendered as `name==?`, and text mode with `--warn fail` warns
+  about the missing/conflicting edge and exits `1` (the default `suppress` shows the warning but
+  exits `0`; `--warn silence` hides it).
+- With `--license`, the license is read from the metadata of the forward-tree roots (the selected
+  distributions) and of the reverse-tree roots (the selected distributions they wrap, or
+  `(Unknown license)` for a missing root). `License-Expression` takes precedence over license
+  `Classifier` entries and the formatting is unchanged.
+- With `--freeze`, each selected distribution is rendered solely from its own `direct_url.json`: a
+  valid non-editable URL produces `NAME @ URL`, preserving VCS commit pins (`@<commit>`) and
+  archive hashes (`#sha256=...`). A missing, unreadable, invalid or editable `direct_url.json` falls
+  back to `NAME==VERSION`; egg-links and other environment sources are never consulted. A missing
+  package is printed as its dependency name only.
+
+Without `--path` (or when `--audit-root` is used), pipdeptree keeps its historical behavior of
+inspecting the active interpreter environment.
+
 ### Auditing dependency roots
 
 When the same environment hosts several deployment configurations, you may want to audit the dependencies that a
